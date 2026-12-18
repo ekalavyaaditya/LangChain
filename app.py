@@ -73,13 +73,20 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.path != "/api/stories":
+        if self.path not in ("/api/stories", "/api/cover"):
             return self.send_json({"error":"Not found."},404)
         try:
             length = int(self.headers.get("Content-Length","0"))
-            if length > 5000:
+            if length > 15000:
                 return self.send_json({"error":"Keep the idea under 5,000 characters."},413)
-            prompt = str(json.loads(self.rfile.read(length)).get("prompt","")).strip()
+            payload = json.loads(self.rfile.read(length))
+            if self.path == "/api/cover":
+                story = str(payload.get("story", "")).strip()
+                if not story:
+                    return self.send_json({"error":"Story text is required to generate its cover."},400)
+                from monitor import generate_cover_image
+                return self.send_json({"cover_image": generate_cover_image(story[:12000])})
+            prompt = str(payload.get("prompt","")).strip()
             if not prompt:
                 return self.send_json({"error":"Add a story idea first."},400)
             if len(prompt) > 3000:

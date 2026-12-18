@@ -3,11 +3,15 @@ const createButton=document.querySelector("#create"), errorBox=document.querySel
 const empty=document.querySelector("#empty"), loading=document.querySelector("#loading");
 const result=document.querySelector("#result"), storyText=document.querySelector("#story-text");
 const storyList=document.querySelector("#story-list");
-let currentStory="", savedStories=[];
+let currentStory="", savedStories=[], coverRequestId=0;
 idea.addEventListener("input",()=>{count.textContent=String(idea.value.length).replace(/\B(?=(\d{3})+(?!\d))/g,",")+" / 3,000";});
 document.querySelectorAll(".suggestions button").forEach(button=>button.addEventListener("click",()=>{idea.value=button.textContent;idea.dispatchEvent(new Event("input"));idea.focus();}));
 function showStory(story, metadata={}, model="", finish=""){
- currentStory=story;storyText.textContent=story;
+ currentStory=story;
+ const requestId=++coverRequestId;
+ document.querySelector("#cover-image").removeAttribute("src");
+ document.querySelector("#story-cover").hidden=true;
+ storyText.textContent=story;
  const details=document.querySelector("#llm-details");
  details.replaceChildren();
  const title=document.createElement("h3");title.textContent="Model details";details.append(title);
@@ -29,6 +33,19 @@ function showStory(story, metadata={}, model="", finish=""){
  ];
  values.forEach(([label,value])=>{if(value===undefined||value===null)return;const item=document.createElement("span");item.textContent=label+": "+value;details.append(item);});
  empty.hidden=true;loading.hidden=true;result.hidden=false;
+ return requestId;
+}
+async function requestCover(story){
+ const response=await fetch("/api/cover",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({story})});
+ const data=await response.json();
+ if(!response.ok)throw new Error(data.error||"Could not generate the cover image.");
+ if(!data.cover_image)throw new Error("Gemini returned no cover image.");
+ return data.cover_image;
+}
+function displayCover(coverImage, requestId){
+ if(!coverImage||requestId!==coverRequestId)return;
+ document.querySelector("#cover-image").src=coverImage;
+ document.querySelector("#story-cover").hidden=false;
 }
 function renderStories(stories){
  document.querySelector("#library-count").textContent=stories.length+" "+(stories.length===1?"story":"stories");
@@ -38,7 +55,7 @@ function renderStories(stories){
   const date=document.createElement("small");date.textContent=new Date(item.created_at).toLocaleDateString(undefined,{month:"short",day:"numeric"});
   const prompt=document.createElement("strong");prompt.textContent=item.prompt;
   const preview=document.createElement("span");preview.textContent=item.story.replace(/\s+/g," ");
-  card.append(date,prompt,preview);card.addEventListener("click",()=>{showStory(item.story,item.usage_metadata,item.model_version,item.finish_reason);document.querySelector("#story-panel").scrollIntoView({behavior:"smooth",block:"center"});});return card;
+  card.append(date,prompt,preview);card.addEventListener("click",async()=>{errorBox.hidden=true;const requestId=showStory(item.story,item.usage_metadata,item.model_version,item.finish_reason);document.querySelector("#story-panel").scrollIntoView({behavior:"smooth",block:"center"});try{displayCover(await requestCover(item.story),requestId);}catch{errorBox.textContent="The cover image couldn't be made right now. Please try again later.";errorBox.hidden=false;}});return card;
  }));
 }
 async function loadStories(){try{const response=await fetch("/api/stories");if(response.ok){savedStories=await response.json();renderStories(savedStories);}}catch{/* retry on next visit */}}
@@ -49,7 +66,11 @@ createButton.addEventListener("click",async()=>{
  try{
   const response=await fetch("/api/stories",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt})});
   const data=await response.json();if(!response.ok)throw new Error(data.error||"Something went wrong. Try again.");
-  showStory(data.story,data.usage_metadata,data.model_version,data.finish_reason);
+  let coverImage=null,coverError=null;
+  try{coverImage=await requestCover(data.story);}catch(error){coverError=error;}
+  const requestId=showStory(data.story,data.usage_metadata,data.model_version,data.finish_reason);
+  displayCover(coverImage,requestId);
+  if(coverError){errorBox.textContent=coverError.message;errorBox.hidden=false;}
   savedStories=[data,...savedStories.filter(story=>story.id!==data.id)].slice(0,30);
   renderStories(savedStories);
  }catch(error){loading.hidden=true;empty.hidden=false;errorBox.textContent=error.message||"Could not reach the story maker. Try again.";errorBox.hidden=false;}
