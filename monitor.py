@@ -1,8 +1,7 @@
 """LangChain Gemini generation with optional LangSmith tracing."""
 import os
-import base64
+import re
 from langchain_google_genai import ChatGoogleGenerativeAI
-from google import genai
 
 
 def generate_story(prompt: str) -> dict:
@@ -60,28 +59,41 @@ def generate_story(prompt: str) -> dict:
     }
 
 
-def generate_cover_image(story: str) -> str:
+def build_cover_prompt(story: str) -> str:
+    title = "Untitled Story"
+    for line in story.splitlines():
+        candidate = re.sub(r"^\s{0,3}#{1,6}\s*|\*\*|__", "", line).strip().strip("*_` ")
+        candidate = re.sub(r"^(?:title\s*:\s*)", "", candidate, flags=re.IGNORECASE)
+        if candidate:
+            title = candidate[:160]
+            break
+
+    fallback = (
+        f"Create a professional book cover for the title: {title}. "
+        "Make it eye-catching, genre-appropriate, high quality, with a clear space for the title. "
+        "No watermark, no extra text, no clutter."
+    )
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
-        raise RuntimeError("Set GEMINI_API_KEY in .env before generating a cover.")
-    client = genai.Client(api_key=api_key)
+        return fallback
     try:
-        response = client.models.generate_content(
-            model=os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image"),
-            contents=(
-                "Create a beautiful, original illustrated book-cover image inspired by this story. "
-                "Portrait 3:4 composition, no words, no letters, no typography, polished storybook art.\n\n"
-                f"{story[:5000]}"
-            ),
-            config={"response_modalities": ["TEXT", "IMAGE"], "image_config": {"aspect_ratio": "3:4"}},
+        model = ChatGoogleGenerativeAI(
+            model=os.getenv("GEMINI_COVER_PROMPT_MODEL", "gemini-3.5-flash-lite"),
+            google_api_key=api_key,
+            max_output_tokens=96,
+            temperature=0.4,
         )
-    except Exception as exc:
-        raise RuntimeError(
-            "Your story is ready, but its cover image couldn't be made right now. Please try again later."
-        ) from exc
-    for candidate in response.candidates or []:
-        for part in candidate.content.parts if candidate.content else []:
-            if part.inline_data:
-                mime_type = part.inline_data.mime_type or "image/png"
-                return f"data:{mime_type};base64,{base64.b64encode(part.inline_data.data).decode('ascii')}"
-    raise RuntimeError("Gemini returned no cover image. Try generating it again.")
+        message = model.invoke(
+            "Write a concise image-generation prompt for a professional book cover based only on this title. "
+            "Infer genre, mood, main visual, color palette, and composition from the title. Leave clear space "
+            "for the title. Include no watermark, extra text, or clutter. Return only the final prompt, under "
+            "60 words.\n\n"
+            f"Title: {title}",
+            config={"run_name": "TinyTales cover prompt generation"},
+        )
+        content = message.content
+        if isinstance(content, list):
+            content = " ".join(part.get("text", "") for part in content if isinstance(part, dict))
+        return str(content).strip() or fallback
+    except Exception:
+        return fallback

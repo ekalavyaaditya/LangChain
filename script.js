@@ -1,5 +1,6 @@
 const idea=document.querySelector("#idea"), count=document.querySelector("#count");
 const createButton=document.querySelector("#create"), errorBox=document.querySelector("#error");
+const coverLoading=document.querySelector("#cover-loading");
 const empty=document.querySelector("#empty"), loading=document.querySelector("#loading");
 const result=document.querySelector("#result"), storyText=document.querySelector("#story-text");
 const storyList=document.querySelector("#story-list");
@@ -36,16 +37,22 @@ function showStory(story, metadata={}, model="", finish=""){
  return requestId;
 }
 async function requestCover(story){
- const response=await fetch("/api/cover",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({story})});
- const data=await response.json();
- if(!response.ok)throw new Error(data.error||"Could not generate the cover image.");
- if(!data.cover_image)throw new Error("Gemini returned no cover image.");
- return data.cover_image;
+ coverLoading.hidden=false;
+ try{
+  const response=await fetch("/api/cover-prompts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({story})});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||"Could not create the cover prompt.");
+  if(!data.cover_prompt)throw new Error("Could not create the cover prompt.");
+  return data.cover_prompt;
+ }finally{coverLoading.hidden=true;}
 }
-function displayCover(coverImage, requestId){
- if(!coverImage||requestId!==coverRequestId)return;
- document.querySelector("#cover-image").src=coverImage;
- document.querySelector("#story-cover").hidden=false;
+function showCoverPrompt(coverPrompt){
+ errorBox.replaceChildren();
+ const message=document.createElement("span");message.textContent="Paste this prompt into an image generator to create the cover:";
+ const prompt=document.createElement("textarea");prompt.className="cover-prompt";prompt.readOnly=true;prompt.rows=5;prompt.value=coverPrompt;
+ const copyButton=document.createElement("button");copyButton.type="button";copyButton.textContent="Copy image prompt";
+ copyButton.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(prompt.value);copyButton.textContent="Copied";}catch{prompt.focus();prompt.select();copyButton.textContent="Select and copy";}});
+ errorBox.append(message,prompt,copyButton);errorBox.hidden=false;
 }
 function renderStories(stories){
  document.querySelector("#library-count").textContent=stories.length+" "+(stories.length===1?"story":"stories");
@@ -54,8 +61,8 @@ function renderStories(stories){
   const card=document.createElement("button");card.type="button";card.className="story-card";
   const date=document.createElement("small");date.textContent=new Date(item.created_at).toLocaleDateString(undefined,{month:"short",day:"numeric"});
   const prompt=document.createElement("strong");prompt.textContent=item.prompt;
-  const preview=document.createElement("span");preview.textContent=item.story.replace(/\s+/g," ");
-  card.append(date,prompt,preview);card.addEventListener("click",async()=>{errorBox.hidden=true;const requestId=showStory(item.story,item.usage_metadata,item.model_version,item.finish_reason);document.querySelector("#story-panel").scrollIntoView({behavior:"smooth",block:"center"});try{displayCover(await requestCover(item.story),requestId);}catch{errorBox.textContent="The cover image couldn't be made right now. Please try again later.";errorBox.hidden=false;}});return card;
+  const preview=document.createElement("span");preview.textContent=String(item.story||"").replace(/\s+/g," ");
+  card.append(date,prompt,preview);card.addEventListener("click",async()=>{errorBox.hidden=true;showStory(item.story,item.usage_metadata,item.model_version,item.finish_reason);document.querySelector("#story-panel").scrollIntoView({behavior:"smooth",block:"center"});try{showCoverPrompt(await requestCover(item.story));}catch(error){errorBox.textContent=error.message;errorBox.hidden=false;}});return card;
  }));
 }
 async function loadStories(){try{const response=await fetch("/api/stories");if(response.ok){savedStories=await response.json();renderStories(savedStories);}}catch{/* retry on next visit */}}
@@ -66,11 +73,8 @@ createButton.addEventListener("click",async()=>{
  try{
   const response=await fetch("/api/stories",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt})});
   const data=await response.json();if(!response.ok)throw new Error(data.error||"Something went wrong. Try again.");
-  let coverImage=null,coverError=null;
-  try{coverImage=await requestCover(data.story);}catch(error){coverError=error;}
-  const requestId=showStory(data.story,data.usage_metadata,data.model_version,data.finish_reason);
-  displayCover(coverImage,requestId);
-  if(coverError){errorBox.textContent=coverError.message;errorBox.hidden=false;}
+  showStory(data.story,data.usage_metadata,data.model_version,data.finish_reason);
+  showCoverPrompt(await requestCover(data.story));
   savedStories=[data,...savedStories.filter(story=>story.id!==data.id)].slice(0,30);
   renderStories(savedStories);
  }catch(error){loading.hidden=true;empty.hidden=false;errorBox.textContent=error.message||"Could not reach the story maker. Try again.";errorBox.hidden=false;}

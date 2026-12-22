@@ -12,7 +12,7 @@
         href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap"
         rel="stylesheet">
     <link rel="stylesheet" href="/style.css">
-    <script src="/script.js" defer></script>
+    <script src="/script.js?v=cover-prompt-2" defer></script>
 </head>
 
 <body>
@@ -54,7 +54,8 @@
                         type="button">The last bookstore on Mars</button><button type="button">A raincloud that forgot
                         how to rain</button></div>
                 <button class="create" id="create" type="button"><span>Weave my story</span><span>↗</span></button>
-                <p class="error" id="error" role="alert" hidden></p>
+                <div class="error" id="error" role="alert" hidden></div>
+                <p class="cover-loading" id="cover-loading" role="status" hidden>Creating a cover prompt...</p>
                 <figure class="story-cover" id="story-cover" hidden>
                     <img id="cover-image" alt="AI generated story cover">
                 </figure>
@@ -67,7 +68,7 @@
                 </div>
                 <div class="loading" id="loading" hidden>
                     <div class="spinner">✳</div>
-                    <p>Gathering a little magic...</p><span>Stories take a moment to bloom.</span>
+                    <p>Writing your story...</p><span>Stories take a moment to bloom.</span>
                 </div>
                 <article class="result" id="result" hidden>
                     <div class="result-top"><span class="label">● &nbsp; FRESH OFF THE PAGE</span><button id="copy"

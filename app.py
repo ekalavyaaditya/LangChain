@@ -3,6 +3,7 @@ import json, os
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).parent
 MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
@@ -54,16 +55,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/api/stories":
+        path = urlsplit(self.path).path
+        if path == "/api/stories":
             with connect_db() as db:
                 rows = db.execute("SELECT id,prompt,story,created_at,usage_metadata,model_version,response_id,finish_reason,llm_metadata FROM stories ORDER BY id DESC LIMIT 30").fetchall()
             return self.send_json([{**dict(row), "created_at": row["created_at"].isoformat()} for row in rows])
         files = {"/":("index.html","text/html; charset=utf-8"),
                  "/style.css":("style.css","text/css; charset=utf-8"),
                  "/script.js":("script.js","text/javascript; charset=utf-8")}
-        if self.path not in files:
+        if path not in files:
             return self.send_error(404)
-        name, mime = files[self.path]
+        name, mime = files[path]
         body = (ROOT/name).read_bytes()
         self.send_response(200)
         self.send_header("Content-Type",mime)
@@ -73,24 +75,39 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.path not in ("/api/stories", "/api/cover"):
+        if self.path not in ("/api/stories", "/api/cover-prompts"):
             return self.send_json({"error":"Not found."},404)
         try:
-            length = int(self.headers.get("Content-Length","0"))
+            length = int(self.headers.get("Content-Length", "0"))
             if length > 15000:
-                return self.send_json({"error":"Keep the idea under 5,000 characters."},413)
+                return self.send_json({"error":"Request is too large."},413)
             payload = json.loads(self.rfile.read(length))
-            if self.path == "/api/cover":
-                story = str(payload.get("story", "")).strip()
-                if not story:
-                    return self.send_json({"error":"Story text is required to generate its cover."},400)
-                from monitor import generate_cover_image
-                return self.send_json({"cover_image": generate_cover_image(story[:12000])})
-            prompt = str(payload.get("prompt","")).strip()
-            if not prompt:
-                return self.send_json({"error":"Add a story idea first."},400)
-            if len(prompt) > 3000:
-                return self.send_json({"error":"Keep the idea under 3,000 characters."},400)
+            if not isinstance(payload, dict):
+                return self.send_json({"error":"Request body must be a JSON object."},400)
+        except (json.JSONDecodeError, AttributeError):
+            return self.send_json({"error":"Please send a valid JSON request."},400)
+
+        if self.path == "/api/cover-prompts":
+            return self.create_cover_prompt(payload)
+        return self.create_story(payload)
+
+    def create_cover_prompt(self, payload):
+        story = str(payload.get("story", "")).strip()
+        if not story:
+            return self.send_json({"error":"Story text is required to create a cover prompt."},400)
+        from monitor import build_cover_prompt
+        try:
+            return self.send_json({"cover_prompt":build_cover_prompt(story[:12000])})
+        except RuntimeError as exc:
+            return self.send_json({"error":str(exc)},502)
+
+    def create_story(self, payload):
+        prompt = str(payload.get("prompt","")).strip()
+        if not prompt:
+            return self.send_json({"error":"Add a story idea first."},400)
+        if len(prompt) > 3000:
+            return self.send_json({"error":"Keep the idea under 3,000 characters."},400)
+        try:
             generated = generate(prompt)
             created = datetime.now(timezone.utc).isoformat()
             from psycopg.types.json import Jsonb
@@ -102,11 +119,9 @@ class Handler(BaseHTTPRequestHandler):
                      generated["model_version"], generated["response_id"], generated["finish_reason"],
                      Jsonb(generated["llm_metadata"]))).fetchone()
                 story_id = row["id"]
-            self.send_json({"id":story_id,"prompt":prompt,"created_at":created,**generated},201)
-        except (json.JSONDecodeError, AttributeError):
-            self.send_json({"error":"Please send a valid story idea."},400)
+            return self.send_json({"id":story_id,"prompt":prompt,"created_at":created,**generated},201)
         except RuntimeError as exc:
-            self.send_json({"error":str(exc)},502)
+            return self.send_json({"error":str(exc)},502)
 
     def log_message(self, *_args): pass
 
